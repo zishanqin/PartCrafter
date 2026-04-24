@@ -140,12 +140,17 @@ def compute_IoU_for_scene(
     scale: float = 2.0,
     return_type: Literal["iou", "iou_list"] = "iou",
 ):
+    # print(type(scene))
     if isinstance(scene, trimesh.Scene):
         scene = scene.dump()
+
+    # print("Computing iou")
     if isinstance(scene, list) and len(scene) > 1 and isinstance(scene[0], trimesh.Trimesh):
         meshes = scene
     else:
         raise ValueError("scene must be a trimesh.Scene object or a list of trimesh.Trimesh objects")
+
+    # print("start computing", len(meshes))
     ious = []
     for i in range(len(meshes)):
         for j in range(i+1, len(meshes)):

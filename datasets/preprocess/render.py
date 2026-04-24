@@ -39,3 +39,4 @@ if __name__ == '__main__':
         return_type='pil'
     )
     image.save(os.path.join(output_path, f'rendering.png'))
+    print(f"[SAVE] Saved rendering to {os.path.join(output_path, f'rendering.png')}")
