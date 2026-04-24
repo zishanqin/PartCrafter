@@ -4,6 +4,13 @@ import numpy as np
 import argparse
 import json
 
+# -----------------------------------------------------------
+# NO GPU SELECTION HERE — IoU IS CPU ONLY
+# This avoids invalid device ordinal inside CUDA_VISIBLE_DEVICES namespace.
+# -----------------------------------------------------------
+print("[INFO] calculate_iou.py running (CPU-only, no GPU enforced).")
+
+
 from src.utils.data_utils import normalize_mesh
 from src.utils.metric_utils import compute_IoU_for_scene
 

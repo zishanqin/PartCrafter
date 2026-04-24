@@ -309,12 +309,17 @@ class DiTBlock(nn.Module):
 
         # 2. Cross-Attention
         if self.use_cross_attention:
-            hidden_states = hidden_states + self.attn2(
+            # print("Hidden", hidden_states.shape)
+            att2 = self.attn2(
                 self.norm2(hidden_states),
                 encoder_hidden_states=encoder_hidden_states,
                 image_rotary_emb=image_rotary_emb,
                 **attention_kwargs,
             )
+
+            # print("Att2", hidden_states.shape, encoder_hidden_states.shape, att2.shape)
+
+            hidden_states = hidden_states + att2
 
         # FFN Layer ### TODO: switch norm2 and norm3 in the state dict
         mlp_inputs = self.norm3(hidden_states)

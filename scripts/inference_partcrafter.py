@@ -18,6 +18,8 @@ from src.pipelines.pipeline_partcrafter import PartCrafterPipeline
 from src.utils.image_utils import prepare_image
 from src.models.briarmbg import BriaRMBG
 
+
+
 @torch.no_grad()
 def run_triposg(
     pipe: Any,
@@ -65,9 +67,9 @@ if __name__ == "__main__":
     dtype = torch.float16
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--image_path", type=str, required=True)
-    parser.add_argument("--num_parts", type=int, required=True, help="number of parts to generate")
-    parser.add_argument("--output_dir", type=str, default="./results")
+    parser.add_argument("--image_path", type=str, default="/scratch3/qin017/codebase/2025/PartCrafter/preprocessed_data/abo_nonmonolithic/B07B4D84F8/rendering_rmbg.png")
+    parser.add_argument("--num_parts", type=int, default=2)
+    parser.add_argument("--output_dir", type=str, default="./intermediate")
     parser.add_argument("--tag", type=str, default=None)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--num_tokens", type=int, default=1024)
@@ -92,7 +94,20 @@ if __name__ == "__main__":
     rmbg_net.eval() 
 
     # init tripoSG pipeline
-    pipe: PartCrafterPipeline = PartCrafterPipeline.from_pretrained(partcrafter_weights_dir).to(device, dtype)
+    # pipe: PartCrafterPipeline = PartCrafterPipeline.from_pretrained(partcrafter_weights_dir).to(device, dtype)
+
+    # for printing intermediate results
+    # FORCE CPU for trajectory debugging
+    device = "cpu"
+    dtype = torch.float32
+
+    pipe: PartCrafterPipeline = (
+        PartCrafterPipeline
+        .from_pretrained(partcrafter_weights_dir)
+        .to(device, dtype)
+    )
+
+
 
     set_seed(args.seed)
 

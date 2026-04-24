@@ -13,6 +13,8 @@ from diffusers.schedulers.scheduling_utils import SchedulerMixin
 from diffusers.utils import BaseOutput, logging
 from torch.distributions import LogisticNormal
 
+from diffusers.utils.torch_utils import randn_tensor
+
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
 
@@ -242,6 +244,8 @@ class RectifiedFlowScheduler(SchedulerMixin, ConfigMixin):
         s_noise: float = 1.0,
         generator: Optional[torch.Generator] = None,
         return_dict: bool = True,
+        sde_noise: Optional[float] = None,
+        my_sde: Optional[bool] = True,
     ) -> Union[RectifiedFlowSchedulerOutput, Tuple]:
         """
         Predict the sample from the previous timestep by reversing the SDE. This function propagates the diffusion
@@ -292,9 +296,69 @@ class RectifiedFlowScheduler(SchedulerMixin, ConfigMixin):
 
         sigma = self.sigmas[self.step_index]
         sigma_next = self.sigmas[self.step_index + 1]
+        # sigma_max = self.sigmas[1].item()
 
-        # Here different directions are used for the flow matching
-        prev_sample = sample + (sigma - sigma_next) * model_output
+        if sde_noise is not None: 
+            if not my_sde:
+                print("Using flow-GRPO sde extension")
+                # sde extension by adapting from flow-GRPO
+                t = torch.clamp(sigma, min=1e-5)
+                dt = sigma_next - sigma # negative
+                # sigma_t = torch.sqrt(sigma / (1 - torch.where(sigma == 1, sigma_max, sigma)))*sde_noise
+                sigma_t = torch.sqrt(sigma / torch.clamp(1 - sigma, min=1e-5)) * sde_noise
+                # prev_sample_mean = sample*(1+sigma_t**2/(2*sigma)*dt)+model_output*(1+sigma_t**2*(1-sigma)/(2*sigma))*dt
+                # print(f"sde step: t={t:.4f}, sigma={sigma:.4f}, sigma_next={sigma_next:.4f}, dt={dt:.4f}, sigma_t={sigma_t:.4f}")
+                # print(f"    prev_sample_mean min, max: {prev_sample_mean.min().item():.4f}/{prev_sample_mean.max().item():.4f}")
+                prev_sample_mean = sample + (model_output + sigma_t**2/(2*t)* (sample + (1-t)* model_output)) * dt
+
+                # noise = torch.randn_like(sample)
+                noise = randn_tensor(
+                    model_output.shape,
+                    generator=generator,
+                    device=sample.device,
+                    dtype=sample.dtype,
+                )
+                prev_sample = prev_sample_mean + sigma_t * torch.sqrt(-dt) * noise
+
+            else:
+                print("Using my sde extension")
+                # # sde extension naive
+                dt = torch.clamp(sigma - sigma_next, min=1e-6)
+                prev_sample_mean = sample + dt * model_output
+                # sigma_bar = torch.clamp(sigma, 1e-4, 1.0 - 1e-4)
+                # g = sde_noise * torch.sqrt(sigma_bar * (1.0 - sigma_bar))
+
+
+                # # vel_norm = model_output.norm(dim=1, keepdim=True).clamp(min=1e-4)
+                # # std = sde_noise * vel_norm * torch.sqrt(dt)
+                # std = g * torch.sqrt(dt)
+
+                # noise = randn_tensor(
+                #     sample.shape,
+                #     generator=generator,
+                #     device=sample.device,
+                #     dtype=sample.dtype,
+                # )
+
+                # prev_sample = prev_sample_mean + std * noise
+
+                def sigma_schedule(step_index):
+                    return 1.0
+
+                sigma_rf = sde_noise * sigma_schedule(self.step_index)
+                noise = randn_tensor(
+                    sample.shape,
+                    generator=generator,
+                    device=sample.device,
+                    dtype=sample.dtype,
+                )
+                prev_sample = prev_sample_mean + sigma_rf * noise
+
+
+        else:     
+            print("Using ODE (no sde noise) for sampling")
+            # Here different directions are used for the flow matching
+            prev_sample = sample + (sigma - sigma_next) * model_output
 
         # Cast sample back to model compatible dtype
         prev_sample = prev_sample.to(model_output.dtype)

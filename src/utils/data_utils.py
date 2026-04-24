@@ -3,7 +3,117 @@ from src.utils.typing_utils import *
 import os
 import numpy as np
 import trimesh
+from trimesh import Trimesh
 import torch
+from trimesh import path as tm_path
+
+
+# def force_trimesh(mesh):
+#     """
+#     Convert Scene / Path objects into Trimesh so .sample() is always valid.
+#     Works across trimesh versions.
+#     """
+
+#     # Scene → Trimesh
+#     if isinstance(mesh, trimesh.Scene):
+#         return mesh.to_geometry()
+
+#     # Path3D / Path2D → Trimesh
+#     if hasattr(tm_path, "Path3D") and isinstance(mesh, tm_path.Path3D):
+#         return mesh.to_mesh()
+
+#     if hasattr(tm_path, "Path2D") and isinstance(mesh, tm_path.Path2D):
+#         return mesh.to_mesh()
+
+#     return mesh
+
+# def force_trimesh(mesh):
+#     """
+#     Convert Scene / Path objects into Trimesh so .sample() is always valid.
+#     Works across trimesh versions.
+#     """
+
+#     # Scene → Trimesh
+#     if isinstance(mesh, trimesh.Scene):
+#         return mesh.to_geometry()
+
+#     # Path3D / Path2D → Trimesh
+#     if hasattr(tm_path, "Path3D") and isinstance(mesh, tm_path.Path3D):
+#         return mesh.to_mesh()
+
+#     if hasattr(tm_path, "Path2D") and isinstance(mesh, tm_path.Path2D):
+#         return mesh.to_mesh()
+
+#     return mesh
+
+# def force_trimesh(mesh):
+#     """
+#     Convert Scene / Path objects into Trimesh so .sample() is always valid.
+#     Compatible with trimesh 4.10.1 and newer.
+#     """
+#     import trimesh
+
+#     # Scene → Trimesh
+#     if isinstance(mesh, trimesh.Scene):
+#         return mesh.dump(concatenate=True)
+
+#     # Path2D / Path3D / future Path
+#     if hasattr(mesh, "to_mesh"):
+#         try:
+#             return mesh.to_mesh()
+#         except Exception:
+#             pass
+
+#     return mesh
+
+def force_trimesh(mesh):
+    """
+    Convert Scene / Path objects into Trimesh so .sample() is always valid.
+    No guards, no raises. Best-effort conversion.
+    Compatible with trimesh 4.10.1.
+    """
+    import trimesh
+
+    # --------------------------------------------------
+    # Scene → Trimesh (concatenate all geometries)
+    # --------------------------------------------------
+    if isinstance(mesh, trimesh.Scene):
+        try:
+            geom = mesh.to_geometry()
+            if isinstance(geom, dict):
+                meshes = [g for g in geom.values()
+                          if isinstance(g, trimesh.Trimesh) and not g.is_empty]
+                if len(meshes) > 0:
+                    return trimesh.util.concatenate(meshes)
+        except Exception:
+            pass
+
+        # fallback (older behaviour)
+        try:
+            return mesh.dump(concatenate=True)
+        except Exception:
+            return mesh
+
+    # --------------------------------------------------
+    # Path-like objects (Path2D / Path3D)
+    # --------------------------------------------------
+    if hasattr(mesh, "to_mesh"):
+        # try multiple strategies, not just once
+        try:
+            m = mesh.to_mesh()
+            if isinstance(m, trimesh.Trimesh):
+                return m
+        except Exception:
+            pass
+
+    # --------------------------------------------------
+    # Already Trimesh or truly unconvertible
+    # --------------------------------------------------
+    return mesh
+
+
+
+
 
 def normalize_mesh(
     mesh: Union[trimesh.Trimesh, trimesh.Scene],
@@ -92,6 +202,8 @@ def mesh_to_surface(
     clip_to_num_vertices: bool = False,
     return_dict: bool = False,
 ):
+
+    mesh = force_trimesh(mesh)
     # if not isinstance(mesh, trimesh.Trimesh):
     #     raise ValueError("mesh must be a trimesh.Trimesh object")
     if clip_to_num_vertices:
@@ -105,6 +217,8 @@ def mesh_to_surface(
         }
     return points, normals
 
+
+
 def scene_to_parts(
     mesh: trimesh.Scene,
     normalize: bool = True,
@@ -112,7 +226,7 @@ def scene_to_parts(
     num_part_pc: int = 204800, 
     clip_to_num_part_vertices: bool = False,
     return_type: Literal["mesh", "point"] = "mesh",
-) -> Union[List[trimesh.Geometry], List[Dict[str, np.ndarray]]]:
+) -> Union[List[Trimesh], List[Dict[str, np.ndarray]]]:
     if not isinstance(mesh, trimesh.Scene):
         raise ValueError("mesh must be a trimesh.Scene object")
     if normalize:

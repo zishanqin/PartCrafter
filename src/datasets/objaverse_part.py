@@ -80,6 +80,8 @@ class ObjaversePartDataset(torch.utils.data.Dataset):
             if self.shuffle_parts:
                 random.shuffle(part_surfaces)
             part_surfaces = load_surfaces(part_surfaces) # [N, P, 6]
+            print(f"Loaded {surface_path}, got {part_surfaces.shape[0]} parts.")
+
         else:
             part_surfaces = []
             for surface_path in data_config['surface_paths']:
@@ -88,14 +90,21 @@ class ObjaversePartDataset(torch.utils.data.Dataset):
             part_surfaces = torch.stack(part_surfaces, dim=0) # [N, P, 6]
         image_path = data_config['image_path']
         image = Image.open(image_path).resize(self.image_size)
+
+        # random rotation augmentation
         if random.random() < self.rotating_ratio:
             image = self.transform(image)
+            
         image = np.array(image)
         image = torch.from_numpy(image).to(torch.uint8) # [H, W, 3]
         images = torch.stack([image] * part_surfaces.shape[0], dim=0) # [N, H, W, 3]
+        num_parts = torch.tensor([part_surfaces.shape[0]], dtype=torch.long)  
+
+
         return {
             "images": images,
             "part_surfaces": part_surfaces,
+            "num_parts": num_parts,
         }
     
     def __getitem__(self, idx: int):
@@ -116,7 +125,8 @@ class BatchedObjaversePartDataset(ObjaversePartDataset):
         training: bool = True,
     ):
         assert training
-        assert batch_size > 1
+        # assert batch_size > 1
+        assert batch_size >= 1
         super().__init__(configs, training)
         self.batch_size = batch_size
         self.is_main_process = is_main_process
@@ -138,6 +148,7 @@ class BatchedObjaversePartDataset(ObjaversePartDataset):
             random.shuffle(dropped_data_configs)
 
         self.data_configs = self._get_batched_configs(dropped_data_configs, batch_size)
+        print(f"Batched dataset length: {self.data_configs}")
     
     def _get_batched_configs(self, data_configs, batch_size):
         batched_data_configs = []

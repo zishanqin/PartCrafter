@@ -1,0 +1,79 @@
+model:
+  pretrained_model_name_or_path: 'output/20251126_18_33_12/checkpoints/000050'
+  vae:
+    num_tokens: 256
+  transformer:
+    enable_local_cross_attn: true
+    global_attn_block_ids: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
+    global_attn_block_id_range: null
+
+dataset:
+  config:
+    - '/scratch3/qin017/codebase/2025/PartCrafter/preprocessed_data/abo/object_part_configs_fixed.json'
+  training_ratio: 0.9
+  min_num_parts: 1
+  max_num_parts: 16
+  max_iou_mean: 0.5
+  max_iou_max: 0.5
+
+  shuffle_parts: false          # CHANGED: reduce randomness for training stability
+  object_ratio: 0.3
+  rotating_ratio: 0.1           # CHANGED: lower augmentation to reduce loss noise
+  ratating_degree: 10
+
+optimizer:
+  name: "adamw"
+  lr: 2e-5                      # CHANGED: lowered from 5e-5 → 2e-5 to reduce oscillation
+  betas: [0.9, 0.999]
+  weight_decay: 0.01
+  eps: 1e-8
+
+lr_scheduler:
+  name: "constant_warmup"
+  num_warmup_steps: 8000        # CHANGED: extended warmup to smooth first 10k steps
+
+train:
+  batch_size_per_gpu: 4 # 1
+
+  update_every: 4               # ADDED: gradient accumulation to smooth gradients
+
+  epochs: 10
+  gradient_checkpointing: true
+  weighting_scheme: "logit_normal"
+  logit_mean: 0.0
+  logit_std: 1.0
+  mode_scale: 1.29
+  cfg_dropout_prob: 0.1
+  training_objective: "-v"
+  log_freq: 1
+  early_eval_freq: 500
+  early_eval: 1000
+  eval_freq: 1000
+  save_freq: 2000
+  eval_freq_epoch: 5
+  save_freq_epoch: 10
+
+  ema_kwargs:
+    decay: 0.999                # CHANGED: slightly shorter EMA half-life for stability
+    use_ema_warmup: true
+    inv_gamma: 1.
+    power: 0.75
+
+val:
+  batch_size_per_gpu: 1
+  nrow: 4
+  min_num_parts: 2
+  max_num_parts: 8
+  num_inference_steps: 50
+  max_num_expanded_coords: 1e8
+  use_flash_decoder: false
+  rendering:
+    radius: 4.0
+    num_views: 36
+    fps: 18
+  metric:
+    cd_num_samples: 204800
+    cd_metric: "l2"
+    f1_score_threshold: 0.1
+    default_cd: 1e6
+    default_f1: 0.0

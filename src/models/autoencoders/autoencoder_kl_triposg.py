@@ -12,7 +12,7 @@ from diffusers.models.normalization import FP32LayerNorm, LayerNorm
 from diffusers.utils import logging
 from diffusers.utils.accelerate_utils import apply_forward_hook
 from einops import repeat
-from torch_cluster import fps
+# from torch_cluster import fps
 from tqdm import tqdm
 
 from ..attention_processor import FusedTripoSGAttnProcessor2_0, TripoSGAttnProcessor2_0, FlashTripo2AttnProcessor2_0
@@ -410,6 +410,11 @@ class TripoSGVAEModel(ModelMixin, ConfigMixin):
             num_tokens (int, optional): The number of points to sample. Defaults to 2048.
             seed (Optional[int], optional): The random seed. Defaults to None.
         """
+        # remember original dtype (bfloat16 when using mixed precision)
+        orig_dtype = x.dtype
+        # ---- FIX: ensure input to FPS is float32 ----
+        x = x.to(torch.float32)
+
         rng = np.random.default_rng(seed)
         indices = rng.choice(
             x.shape[1], num_tokens * 4, replace=num_tokens * 4 > x.shape[1]
@@ -422,6 +427,103 @@ class TripoSGVAEModel(ModelMixin, ConfigMixin):
             torch.arange(batch_size).to(x.device).repeat_interleave(num_points)
         )
 
+        def _fps_single(points: torch.Tensor, num_samples: int) -> torch.Tensor:
+            """
+            Farthest point sampling for a single point set.
+
+            Args:
+                points: (N, C) tensor
+                num_samples: number of samples to select
+
+            Returns:
+                idx: (M,) long tensor of indices
+            """
+            device = points.device
+            N = points.shape[0]
+            num_samples = min(num_samples, N)
+
+            idx = torch.zeros(num_samples, dtype=torch.long, device=device)
+            # distances to the closest selected point so far
+            dist = torch.full((N,), float("inf"), device=device)
+
+            # random starting point like random_start=True
+            farthest = torch.randint(0, N, (1,), device=device)[0]
+
+            for i in range(num_samples):
+                idx[i] = farthest
+                centroid = points[farthest].unsqueeze(0)  # (1, C)
+                dist_new = (points - centroid).pow(2).sum(dim=-1)  # (N,)
+                dist = torch.minimum(dist, dist_new)
+                farthest = torch.argmax(dist)
+
+            return idx
+
+
+        def fps(
+            x: torch.Tensor,
+            batch: torch.Tensor | None = None,
+            ratio: float | None = None,
+            num_samples: int | None = None,
+            random_start: bool = True,  # kept for API compatibility; currently always random
+        ):
+            """
+            Drop-in replacement for torch_cluster.fps with basic functionality.
+
+            Args:
+                x: (N, C) points, or (B, N, C) if batch is None and you treat whole tensor as one cloud.
+                batch: (N,) batch indices (optional). If given, FPS is run per batch element.
+                ratio: fraction of points to sample per batch (e.g. 0.25).
+                num_samples: explicit number of samples per batch. If None, computed from ratio.
+                random_start: kept for API compatibility; always uses a random first point.
+
+            Returns:
+                idx: (M,) long tensor of selected indices in the *original* indexing.
+            """
+            if x.dim() == 3 and batch is None:
+                # treat as a single big batch if you never used batch with torch_cluster
+                B, N, C = x.shape
+                x_flat = x.reshape(B * N, C)
+                batch = torch.repeat_interleave(
+                    torch.arange(B, device=x.device), repeats=N
+                )
+                return fps(x_flat, batch=batch, ratio=ratio, num_samples=num_samples)
+
+            if x.dim() != 2:
+                raise ValueError(f"Expected x of shape (N, C), got {x.shape}")
+
+            N = x.shape[0]
+            device = x.device
+
+            if batch is None:
+                if num_samples is None:
+                    assert ratio is not None, "Provide ratio or num_samples."
+                    num_samples = max(1, int(ratio * N))
+                return _fps_single(x, num_samples)
+
+            # batched case: run FPS separately per batch id
+            if num_samples is None:
+                assert ratio is not None, "Provide ratio or num_samples."
+            batch = batch.to(device)
+            unique_batches = batch.unique(sorted=True)
+
+            all_idx = []
+            for b in unique_batches:
+                mask = (batch == b)
+                x_b = x[mask]  # (Nb, C)
+                Nb = x_b.shape[0]
+
+                if num_samples is not None:
+                    k = min(num_samples, Nb)
+                else:
+                    k = max(1, int(ratio * Nb))
+
+                idx_local = _fps_single(x_b, k)  # indices within this batch subset
+                # map local indices back to global indices
+                global_idx = mask.nonzero(as_tuple=False).squeeze(1)[idx_local]
+                all_idx.append(global_idx)
+
+            return torch.cat(all_idx, dim=0)
+
         # fps sampling
         sampling_ratio = 1.0 / 4
         sampled_indices = fps(
@@ -433,7 +535,8 @@ class TripoSGVAEModel(ModelMixin, ConfigMixin):
         sampled_points = flattened_points[sampled_indices].view(
             batch_size, -1, num_channels
         )
-
+        # 🔑 cast back to original dtype (bfloat16) before returning
+        sampled_points = sampled_points.to(orig_dtype)
         return sampled_points
 
     def _encode(

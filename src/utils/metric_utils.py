@@ -65,7 +65,7 @@ def compute_chamfer_distance(
 def compute_f_score(
     mesh1: trimesh.Trimesh,
     mesh2: trimesh.Trimesh,
-    num_samples: int = 10000,
+    num_samples: int = 204800,
     threshold: float = 0.1,
     metric: str = 'l2'
 ):
@@ -78,7 +78,7 @@ def compute_f_score(
 def compute_cd_and_f_score(
     mesh1: trimesh.Trimesh,
     mesh2: trimesh.Trimesh,
-    num_samples: Optional[int] = 10000,
+    num_samples: Optional[int] = 204800,
     threshold: float = 0.1,
     metric: str = 'l2'
 ):
